@@ -1,7 +1,10 @@
 # admin_gui.py
 import json
 import tkinter as tk
-from tkinter import ttk, messagebox, simpledialog
+
+from import_docx_questions import import_docx_to_db  # 从 Word 导入题库用
+
+from tkinter import ttk, messagebox, simpledialog, filedialog
 from typing import Optional
 
 import db
@@ -23,31 +26,30 @@ class PersonEditDialog(simpledialog.Dialog):
         self.remark_var = tk.StringVar()
         self.active_var = tk.IntVar(value=1)
 
+        tk.Entry(master, textvariable=self.name_var).grid(row=0, column=1, sticky="we")
+        tk.Entry(master, textvariable=self.dept_var).grid(row=1, column=1, sticky="we")
+        tk.Entry(master, textvariable=self.remark_var).grid(row=2, column=1, sticky="we")
+        tk.Checkbutton(master, variable=self.active_var).grid(row=3, column=1, sticky="w")
+
         if self.person:
             self.name_var.set(self.person["name"])
             self.dept_var.set(self.person["dept"] or "")
             self.remark_var.set(self.person["remark"] or "")
             self.active_var.set(self.person["active"])
 
-        tk.Entry(master, textvariable=self.name_var).grid(row=0, column=1, sticky="we")
-        tk.Entry(master, textvariable=self.dept_var).grid(row=1, column=1, sticky="we")
-        tk.Entry(master, textvariable=self.remark_var).grid(row=2, column=1, sticky="we")
-        tk.Checkbutton(master, variable=self.active_var).grid(row=3, column=1, sticky="w")
-
         return master
 
-    def validate(self):
-        if not self.name_var.get().strip():
-            messagebox.showerror("错误", "姓名不能为空")
-            return False
-        return True
-
     def apply(self):
+        name = self.name_var.get().strip()
+        if not name:
+            messagebox.showwarning("警告", "姓名不能为空")
+            self.result = None
+            return
         self.result = {
-            "name": self.name_var.get().strip(),
+            "name": name,
             "dept": self.dept_var.get().strip(),
             "remark": self.remark_var.get().strip(),
-            "active": int(self.active_var.get()),
+            "active": self.active_var.get(),
         }
 
 
@@ -73,10 +75,34 @@ class QuestionEditDialog(simpledialog.Dialog):
         self.expl_text = tk.Text(master, height=4, width=50)
         self.active_var = tk.IntVar(value=1)
 
+        tk.Entry(master, textvariable=self.bank_var).grid(row=0, column=1, sticky="we")
+
+        qtype_combo = ttk.Combobox(
+            master,
+            textvariable=self.qtype_var,
+            values=[
+                "single",  # 单选
+                "multi",   # 多选
+                "blank",   # 填空
+                "tf",      # 判断
+                "qa",      # 问答
+            ],
+            state="readonly",
+            width=10,
+        )
+        qtype_combo.grid(row=1, column=1, sticky="w")
+
+        self.stem_text.grid(row=2, column=1, sticky="we")
+        self.options_text.grid(row=3, column=1, sticky="we")
+        self.answer_text.grid(row=4, column=1, sticky="we")
+        self.expl_text.grid(row=5, column=1, sticky="we")
+        tk.Checkbutton(master, variable=self.active_var).grid(row=6, column=1, sticky="w")
+
         if self.question:
             self.bank_var.set(self.question["bank"] or "")
             self.qtype_var.set(self.question["qtype"])
-            self.stem_text.insert("1.0", self.question["stem"] or "")
+            if self.question["stem"]:
+                self.stem_text.insert("1.0", self.question["stem"])
             if self.question["options"]:
                 try:
                     opts = json.loads(self.question["options"])
@@ -89,60 +115,34 @@ class QuestionEditDialog(simpledialog.Dialog):
                 self.expl_text.insert("1.0", self.question["explanation"])
             self.active_var.set(self.question["active"])
 
-        tk.Entry(master, textvariable=self.bank_var).grid(row=0, column=1, sticky="we")
-
-        qtype_combo = ttk.Combobox(
-            master,
-            textvariable=self.qtype_var,
-            values=["single", "multi", "tf", "blank", "qa"],
-            state="readonly",
-            width=10,
-        )
-        qtype_combo.grid(row=1, column=1, sticky="w")
-
-        self.stem_text.grid(row=2, column=1, sticky="we")
-        self.options_text.grid(row=3, column=1, sticky="we")
-        self.answer_text.grid(row=4, column=1, sticky="we")
-        self.expl_text.grid(row=5, column=1, sticky="we")
-        tk.Checkbutton(master, variable=self.active_var).grid(row=6, column=1, sticky="w")
-
-        return self.stem_text
-
-    def validate(self):
-        stem = self.stem_text.get("1.0", "end").strip()
-        if not stem:
-            messagebox.showerror("错误", "题干不能为空")
-            return False
-        qtype = self.qtype_var.get()
-        # 简单校验：单选/多选题需要选项
-        if qtype in ("single", "multi"):
-            opts_raw = self.options_text.get("1.0", "end").strip()
-            if not opts_raw:
-                messagebox.showerror("错误", "单选/多选题需要至少一个选项")
-                return False
-        return True
+        return master
 
     def apply(self):
         bank = self.bank_var.get().strip()
         qtype = self.qtype_var.get()
         stem = self.stem_text.get("1.0", "end").strip()
-        opts_raw = self.options_text.get("1.0", "end").strip()
-        ans_raw = self.answer_text.get("1.0", "end").strip()
-        expl = self.expl_text.get("1.0", "end").strip()
-        active = int(self.active_var.get())
+        options_raw = self.options_text.get("1.0", "end").strip()
+        answer = self.answer_text.get("1.0", "end").strip()
+        explanation = self.expl_text.get("1.0", "end").strip()
+        active = self.active_var.get()
 
-        options_json: Optional[str] = None
-        if qtype in ("single", "multi") and opts_raw:
-            opts_list = [line.strip() for line in opts_raw.splitlines() if line.strip()]
-            options_json = json.dumps(opts_list, ensure_ascii=False)
+        if not stem:
+            messagebox.showwarning("警告", "题干不能为空")
+            self.result = None
+            return
+
+        options_json = None
+        if qtype in ("single", "multi") and options_raw:
+            opts = [line.strip() for line in options_raw.splitlines() if line.strip()]
+            options_json = json.dumps(opts, ensure_ascii=False)
 
         self.result = {
             "bank": bank,
             "qtype": qtype,
             "stem": stem,
             "options": options_json,
-            "answer": ans_raw,
-            "explanation": expl,
+            "answer": answer,
+            "explanation": explanation,
             "active": active,
         }
 
@@ -180,7 +180,8 @@ class AdminWindow(tk.Toplevel):
         ttk.Button(btn_frame, text="新增人员", command=self.add_person).pack(side="left", padx=5, pady=5)
         ttk.Button(btn_frame, text="编辑选中", command=self.edit_person).pack(side="left", padx=5, pady=5)
         ttk.Button(btn_frame, text="启用/停用", command=self.toggle_person_active).pack(side="left", padx=5, pady=5)
-        ttk.Button(btn_frame, text="从 CSV 导入", command=self.import_people_csv).pack(side="left", padx=5, pady=5)
+        ttk.Button(btn_frame, text="导出 CSV", command=self.export_people).pack(side="left", padx=5, pady=5)
+        ttk.Button(btn_frame, text="从 CSV 导入", command=self.import_people).pack(side="left", padx=5, pady=5)
 
         self.refresh_people()
 
@@ -218,15 +219,14 @@ class AdminWindow(tk.Toplevel):
         if pid is None:
             messagebox.showwarning("提示", "请先选择一条记录")
             return
-        # 重新从 db 获取完整数据
-        row = [r for r in db.list_people(active_only=False) if r["id"] == pid]
-        if not row:
+        rows = [r for r in db.list_people(active_only=False) if r["id"] == pid]
+        if not rows:
             return
-        person = row[0]
+        person = rows[0]
         dlg = PersonEditDialog(self, "编辑人员", person=person)
         if dlg.result:
             db.update_person(
-                person_id=pid,
+                pid=pid,
                 name=dlg.result["name"],
                 dept=dlg.result["dept"],
                 remark=dlg.result["remark"],
@@ -247,11 +247,22 @@ class AdminWindow(tk.Toplevel):
         db.set_person_active(pid, new_active)
         self.refresh_people()
 
-    def import_people_csv(self):
-        from tkinter import filedialog
-        path = filedialog.askopenfilename(
-            title="选择 CSV 文件",
-            filetypes=[("CSV Files", "*.csv"), ("All Files", "*.*")]
+    def export_people(self):
+        path = tk.filedialog.asksaveasfilename(
+            defaultextension=".csv",
+            filetypes=[("CSV Files", "*.csv")],
+        )
+        if not path:
+            return
+        try:
+            db.export_people_to_csv(path)
+            messagebox.showinfo("成功", "导出完成")
+        except Exception as e:
+            messagebox.showerror("错误", f"导出失败：{e}")
+
+    def import_people(self):
+        path = tk.filedialog.askopenfilename(
+            filetypes=[("CSV Files", "*.csv"), ("All Files", "*.*")],
         )
         if not path:
             return
@@ -280,6 +291,7 @@ class AdminWindow(tk.Toplevel):
         ttk.Button(btn_frame, text="新增题目", command=self.add_question).pack(side="left", padx=5, pady=5)
         ttk.Button(btn_frame, text="编辑选中", command=self.edit_question).pack(side="left", padx=5, pady=5)
         ttk.Button(btn_frame, text="启用/停用", command=self.toggle_question_active).pack(side="left", padx=5, pady=5)
+        ttk.Button(btn_frame, text="从 Word 导入", command=self.import_from_word).pack(side="left", padx=5, pady=5)
 
         self.refresh_questions()
 
@@ -351,3 +363,19 @@ class AdminWindow(tk.Toplevel):
         new_active = 0 if q["active"] else 1
         db.set_question_active(qid, new_active)
         self.refresh_questions()
+
+    def import_from_word(self):
+        """从 Word 题库文档导入题目"""
+        path = filedialog.askopenfilename(
+            title="选择题库 Word 文档",
+            filetypes=[("Word 文档", "*.docx"), ("所有文件", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            import_docx_to_db(path)
+            # 导入完成后刷新题目列表
+            self.refresh_questions()
+            messagebox.showinfo("导入完成", f"已成功从\n{path}\n导入题目。")
+        except Exception as e:
+            messagebox.showerror("导入失败", f"导入过程中出现错误：\n{e}")
