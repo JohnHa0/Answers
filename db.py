@@ -2,12 +2,23 @@
 import sqlite3
 from typing import List, Dict, Any, Optional
 from pathlib import Path
+import config  # 新增
 
-DB_FILE = "quiz.db"
+# def get_conn():
+#     db_path: Path = config.get_db_path()
+#     conn = sqlite3.connect(str(db_path))
+#     conn.row_factory = sqlite3.Row
+#     return conn
+
+
+# DB_FILE = "quiz.db"
 
 
 def get_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_FILE)
+    # conn = sqlite3.connect(DB_FILE)
+    # conn.row_factory = sqlite3.Row
+    db_path: Path = config.get_db_path()
+    conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     return conn
 
