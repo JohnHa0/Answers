@@ -29,14 +29,10 @@ def _clean_stem_whitespace(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-def extract_choice_answer(stem_full: str):
-    """从选择题题干里提取答案标记并剔除。
-
-    现实题库中答案括号不一定在末尾；这里采取“取最后一个匹配”的策略：
-    - 若题干里出现多个（A-D）样式括号，通常最后一个才是答案标记；
-    - 剔除时仅删除该括号片段，保留其它括号内容。
-
-    返回：(clean_stem, answer_csv)
+def extract_choice_answer(stem_full: str, placeholder: str = "（ ）"):
+    """
+    从选择题题干里提取答案标记并“替换为占位符”（保留括号位置，投屏更友好）
+    返回：(stem_with_placeholder, answer_csv)
     """
     matches = list(CHOICE_ANS_RE.finditer(stem_full))
     if not matches:
@@ -46,7 +42,8 @@ def extract_choice_answer(stem_full: str):
     letters = m.group(1).upper().strip()
     answer_csv = ",".join(list(letters))  # AB -> A,B
 
-    clean = stem_full[:m.start()] + stem_full[m.end():]
+    # 用占位符替换答案括号，而不是删除
+    clean = stem_full[:m.start()] + placeholder + stem_full[m.end():]
     return _clean_stem_whitespace(clean), answer_csv
 
 
