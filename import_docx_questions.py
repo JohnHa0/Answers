@@ -16,11 +16,57 @@ SECTION_TYPE_MAP = {
 }
 
 
+# 选择题答案标记（可能不在题干末尾）：（D） / (D) / （AB） / (ab)
+# 注意：只匹配括号里“纯 A-D 字母”，并尽量避免误伤正文中的括号内容
+CHOICE_ANS_RE = re.compile(r"[（(]\s*([A-Da-d]{1,4})\s*[)）]")
+
+# 判断题答案标记： （√）/（×） 或 (√)/(×)
+TF_ANS_RE = re.compile(r"[（(]\s*([√×])\s*[)）]")
+
+
+def _clean_stem_whitespace(s: str) -> str:
+    # 去掉多余空格，但不破坏中文排版
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def extract_choice_answer(stem_full: str):
+    """从选择题题干里提取答案标记并剔除。
+
+    现实题库中答案括号不一定在末尾；这里采取“取最后一个匹配”的策略：
+    - 若题干里出现多个（A-D）样式括号，通常最后一个才是答案标记；
+    - 剔除时仅删除该括号片段，保留其它括号内容。
+
+    返回：(clean_stem, answer_csv)
+    """
+    matches = list(CHOICE_ANS_RE.finditer(stem_full))
+    if not matches:
+        return _clean_stem_whitespace(stem_full), ""
+
+    m = matches[-1]
+    letters = m.group(1).upper().strip()
+    answer_csv = ",".join(list(letters))  # AB -> A,B
+
+    clean = stem_full[:m.start()] + stem_full[m.end():]
+    return _clean_stem_whitespace(clean), answer_csv
+
+
+def extract_tf_answer(stem_full: str):
+    """从判断题题干里提取（√/×）并剔除。返回：(clean_stem, 'T'/'F'/'')"""
+    matches = list(TF_ANS_RE.finditer(stem_full))
+    if not matches:
+        return _clean_stem_whitespace(stem_full), ""
+    m = matches[-1]
+    mark = m.group(1)
+    answer = "T" if mark == "√" else "F"
+    clean = stem_full[:m.start()] + stem_full[m.end():]
+    return _clean_stem_whitespace(clean), answer
+
+
 def parse_blank_paragraph(p):
     """
     解析一行“填空题”段落：
     - 用 run.underline == True 的内容作为答案
-    - 在题干中用 '____' 替换这些内容
+    - 在题干中用更明显的下划线占位替换（投屏更易识别）
     - 去掉前面的题号 "1." / "1．"
     返回: stem, answers(list[str])
     """
@@ -32,8 +78,13 @@ def parse_blank_paragraph(p):
         if not t:
             continue
         if run.underline:              # 下划线部分视为答案
-            answers.append(t.strip())
-            stem_runs.append("____")   # 显示成空格
+            ans_txt = t.strip()
+            if ans_txt:
+                answers.append(ans_txt)
+            # 占位符长度与答案长度近似关联，保证投屏时“空格”更显眼
+            k = max(8, min(24, len(ans_txt) * 2 if ans_txt else 8))
+            placeholder = "_" * k
+            stem_runs.append(f" {placeholder} ")
         else:
             stem_runs.append(t)
 
@@ -46,7 +97,7 @@ def parse_blank_paragraph(p):
     else:
         stem = full_stem
 
-    return stem, answers
+    return _clean_stem_whitespace(stem), answers
 
 
 def parse_docx(path: str):
@@ -89,19 +140,10 @@ def parse_docx(path: str):
                 # ---------- 单选 / 多选 ----------
                 if current_type in ("single", "multi"):
                     stem_full = m_q.group(2).strip()
-                    answer = ""
                     options_json = None
 
-                    # 括号中的字母作为答案
-                    # 示例：(D) 或 (AB)（使用中文括号）
-                    m_ans = re.search(r"（([A-D]+)）", stem_full)
-                    if m_ans:
-                        letters = m_ans.group(1).strip().upper()
-                        # AB -> A,B
-                        answer = ",".join(list(letters))
-                        stem = stem_full.replace(m_ans.group(0), "").strip()
-                    else:
-                        stem = stem_full
+                    # 选择题：答案标记可能不在末尾，提取后从题干剔除
+                    stem, answer = extract_choice_answer(stem_full)
 
                     # 向下收集选项行
                     opts = []
@@ -165,15 +207,9 @@ def parse_docx(path: str):
                 # ---------- 判断题 ----------
                 if current_type == "tf":
                     stem_full = m_q.group(2).strip()
-                    answer = ""
-                    # 末尾（√）或（×）
-                    m_tf = re.search(r"（[√×]）", stem_full)
-                    if m_tf:
-                        mark = m_tf.group(0)
-                        answer = "T" if "√" in mark else "F"
-                        stem = stem_full.replace(mark, "").strip()
-                    else:
-                        stem = stem_full
+
+                    # 判断题：答案标记也可能不在末尾，提取后剔除
+                    stem, answer = extract_tf_answer(stem_full)
 
                     questions.append(
                         dict(
